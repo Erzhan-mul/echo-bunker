@@ -1,0 +1,28 @@
+{
+  "name": "echo-bunker",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ЭХО / ECHO — короткий 3D-хоррор от первого лица для браузера",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "playtest": "node scripts/playtest.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}
