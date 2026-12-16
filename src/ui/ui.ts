@@ -32,6 +32,7 @@ export class UI {
   private readonly notice = $('notice');
   private readonly debug = $('debug');
   private readonly flash = $('flash');
+  private readonly danger = $('danger');
   private readonly screens: Record<Exclude<Screen, 'none'>, HTMLElement> = {
     menu: $('menu'),
     pause: $('pause'),
@@ -165,6 +166,12 @@ export class UI {
     if (text !== null) this.debug.textContent = text;
   }
 
+  /** Виньетка угрозы: opacity 0…1. */
+  setDanger(opacity: number): void {
+    const v = opacity < 0.005 ? '0' : opacity.toFixed(3);
+    if (this.danger.style.opacity !== v) this.danger.style.opacity = v;
+  }
+
   setFlash(on: boolean): void {
     this.flash.classList.toggle('on', on);
   }
@@ -199,5 +206,6 @@ export class UI {
     this.captionTimer = this.hintTimer = this.objectiveFlashTimer = 0;
     this.setPrompt(null);
     this.setFlash(false);
+    this.setDanger(0);
   }
 }

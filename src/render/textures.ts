@@ -354,3 +354,63 @@ export function grainDataUrl(): string {
   ctx.putImageData(img, 0, 0);
   return c.toDataURL('image/png');
 }
+
+/**
+ * Кожа существа: почти чёрная, с бурыми пятнами и рельефом,
+ * плюс отдельная карта свечения — тонкие ветвящиеся прожилки (светятся тускло-красным).
+ */
+export function creatureSkin(): { map: THREE.Texture; bump: THREE.Texture; veins: THREE.Texture } {
+  const size = 256;
+  const [mc] = noiseField({ size, seed: 913, base: [26, 20, 22], contrast: 1.5, periods: [4, 9, 23, 57] });
+  // рельеф: мелкие складки и «сухожилия» вдоль текстуры
+  const [bc, bctx] = canvas(size);
+  const bimg = bctx.createImageData(size, size);
+  // «гребни» (ridged noise): складки и жилы, без регулярных полос
+  const ridges = [makeNoise(6, 77), makeNoise(13, 78), makeNoise(29, 79)];
+  const fine = makeNoise(61, 80);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      let h = 0;
+      let amp = 0.55;
+      for (const n of ridges) {
+        h += (1 - Math.abs(n(u, v) * 2 - 1)) ** 3 * amp;
+        amp *= 0.6;
+      }
+      h = h * 0.8 + fine(u, v) * 0.2;
+      const i = (y * size + x) * 4;
+      bimg.data[i] = bimg.data[i + 1] = bimg.data[i + 2] = Math.max(0, Math.min(255, h * 255));
+      bimg.data[i + 3] = 255;
+    }
+  bctx.putImageData(bimg, 0, 0);
+  // прожилки: ветвящиеся случайные блуждания, детерминированно
+  const [vc, vctx] = canvas(size);
+  vctx.fillStyle = '#000';
+  vctx.fillRect(0, 0, size, size);
+  const r = rng(4242);
+  vctx.lineCap = 'round';
+  const walk = (x: number, y: number, ang: number, len: number, w: number, depth: number): void => {
+    for (let s = 0; s < len; s++) {
+      const nx = x + Math.cos(ang) * 4;
+      const ny = y + Math.sin(ang) * 4;
+      vctx.strokeStyle = `rgba(255, ${40 + Math.floor(r() * 30)}, 20, ${0.55 + r() * 0.45})`;
+      vctx.lineWidth = w;
+      // рисуем со сдвигами, чтобы прожилки бесшовно переходили через край текстуры
+      for (const ox of [-size, 0, size])
+        for (const oy of [-size, 0, size]) {
+          vctx.beginPath();
+          vctx.moveTo(x + ox, y + oy);
+          vctx.lineTo(nx + ox, ny + oy);
+          vctx.stroke();
+        }
+      x = nx;
+      y = ny;
+      ang += (r() - 0.5) * 0.7;
+      w = Math.max(0.6, w * 0.985);
+      if (depth < 3 && r() < 0.06) walk(x, y, ang + (r() < 0.5 ? 0.9 : -0.9), Math.floor(len * 0.5), w * 0.7, depth + 1);
+    }
+  };
+  for (let i = 0; i < 7; i++) walk(r() * size, r() * size, Math.PI / 2 + (r() - 0.5) * 0.8, 40 + Math.floor(r() * 30), 2.2, 0);
+  return { map: toTexture(mc), bump: toTexture(bc, false), veins: toTexture(vc) };
+}

@@ -153,6 +153,7 @@ async function main() {
   await page.click('#btn-play');
   let s = await waitState((x) => x.phase === 'playing', 20000, 'старт');
   check('«Играть» запускает игру', s.phase === 'playing');
+  check('На старте нет «напряжения» (существо спит)', s.threat === 0, `threat=${s.threat}`);
   await waitGameTime(1.7);
   s = await S();
   check(
@@ -308,6 +309,9 @@ async function main() {
   await waitState((x) => x.creature.state === 'investigate', 20000, 'идёт на шум');
   // встаём у него на пути в коридоре
   await api('teleport', 25, 9, -Math.PI / 2);
+  s = await waitState((x) => x.threat > 0.4 || x.phase !== 'playing', 60000, 'напряжение');
+  const dangerOpacity = Number(await page.evaluate(() => getComputedStyle(document.getElementById('danger')).opacity));
+  check('Существо приближается — растёт «напряжение» и видна красная виньетка', s.phase === 'playing' && s.threat > 0.4 && dangerOpacity > 0.15, `threat=${s.threat.toFixed(2)} opacity=${dangerOpacity}`);
   s = await waitState((x) => x.phase !== 'playing', 60000, 'встреча');
   check('Столкновение с существом завершает попытку', s.phase === 'lost');
   await sleep(1800);
@@ -316,6 +320,7 @@ async function main() {
   await page.click('#btn-again');
   s = await waitState((x) => x.phase === 'playing', 10000, 'рестарт 2');
   check('После проигрыша «Заново» снова даёт чистую попытку', s.creature.state === 'dormant' && s.pulse.count === 0 && Math.abs(s.player.z - 13) < 0.2);
+  check('После «Заново» виньетка угрозы сброшена', s.threat === 0 && Number(await page.evaluate(() => getComputedStyle(document.getElementById('danger')).opacity)) === 0);
 
   // ================================================================ 9. отладка и уменьшенные эффекты
   await page.keyboard.press('F3');

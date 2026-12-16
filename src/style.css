@@ -70,6 +70,15 @@ body.reduced #grain {
   100% { transform: translate(0, 0); }
 }
 
+/* красноватая виньетка «оно рядом»: прозрачность задаёт игра */
+#danger {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(90, 8, 4, 0) 40%, rgba(90, 8, 4, 0.55) 85%, rgba(40, 0, 0, 0.9) 100%);
+  opacity: 0;
+}
+
 #flash {
   position: absolute;
   inset: 0;

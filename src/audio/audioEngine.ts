@@ -305,6 +305,31 @@ export class AudioEngine {
     n.stop(t + 0.1);
   }
 
+  /** Удар сердца «лаб-даб»: два глухих низких толчка. level 0…1. */
+  heartbeat(level: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const out = this.dest(null, 0.04);
+    for (const [dt, amp, f0] of [
+      [0, 1, 62],
+      [0.17, 0.6, 52],
+    ] as const) {
+      const o = this.track(ctx.createOscillator());
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f0, t + dt);
+      o.frequency.exponentialRampToValueAtTime(f0 * 0.62, t + dt + 0.14);
+      const g = ctx.createGain();
+      const peak = 0.05 + 0.38 * level * amp;
+      g.gain.setValueAtTime(0.0001, t + dt);
+      g.gain.exponentialRampToValueAtTime(peak, t + dt + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.2);
+      o.connect(g).connect(out);
+      o.start(t + dt);
+      o.stop(t + dt + 0.22);
+    }
+  }
+
   // ------------------------------------------------------------------ существо
   /** Чужой ответ: «неправильная» копия импульса — ниже, с заиканием и щелчками. */
   echoAnswer(pos: Positional): void {

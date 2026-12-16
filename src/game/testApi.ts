@@ -31,6 +31,7 @@ export function installTestApi(game: Game): void {
         hadLock: game.hadPointerLock,
         fps: game.fps,
         scanActive: game.scan.activeCount(game.runTime),
+        threat: game.tension,
       };
     },
     setKey(code: string, down: boolean) {

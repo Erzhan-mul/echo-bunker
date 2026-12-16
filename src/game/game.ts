@@ -17,6 +17,7 @@ import { ScanKind, ScanSystem } from '../scan/scanSystem';
 import { loadSettings, saveSettings, type Settings } from '../settings';
 import { UI } from '../ui/ui';
 import { Scheduler } from './scheduler';
+import { approachThreat, beatInterval, targetThreat } from './tension';
 import { grainDataUrl } from '../render/textures';
 
 export type Phase = 'menu' | 'playing' | 'paused' | 'won' | 'lost';
@@ -78,6 +79,15 @@ export class Game {
   /** для автотестов: заморозить существо */
   creatureFrozen = false;
   private hadLock = false;
+  // «напряжение»: сердцебиение и красная виньетка, когда существо близко
+  private threat = 0;
+  /** Текущий уровень «напряжения» 0…1 (для отладки и автопрогона). */
+  get tension(): number {
+    return this.threat;
+  }
+  private threatTarget = 0;
+  private threatSampleAt = 0;
+  private lastBeatAt = -1e9;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -278,6 +288,10 @@ export class Game {
     this.endScreenAt = -1;
     this.pendingEnd = null;
     this.creatureFrozen = false;
+    this.threat = 0;
+    this.threatTarget = 0;
+    this.threatSampleAt = 0;
+    this.lastBeatAt = -1e9;
     this.input.clear();
     this.ui.resetTransient();
     this.ui.setNotice(null);
@@ -312,6 +326,7 @@ export class Game {
     this.ui.setPrompt(null);
     this.ui.setNotice(null);
     this.pendingEnd = { won };
+    if (won) this.ui.setDanger(0);
     if (!won) {
       this.audio.caught();
       this.ui.setFlash(true);
@@ -421,10 +436,12 @@ export class Game {
         }
       }
       if (ev.spotted) {
+        this.creatureView.flare(this.runTime);
         this.audio.spotted({ ...cpos, y: 2 });
         this.ui.showCaption('Оно вас заметило! Уходите за поворот', 'threat', 3);
       }
       if (ev.searchPing) {
+        this.creatureView.flare(this.runTime);
         this.audio.clicks({ ...cpos, y: 2 }, 4, 0.22);
         this.emitEcho(this.brain.x, this.brain.z, 90, 5, 0.6);
         if (dist < 14) this.ui.showCaption(`${this.dirArrow(this.brain.x, this.brain.z)} щелчки: оно ищет`, 'threat', 2);
@@ -432,6 +449,8 @@ export class Game {
       if (ev.caught) this.endRun(false);
     }
     this.creatureView.update(this.brain, this.creatureFrozen ? 0 : dt, this.runTime, Math.hypot(p.x - this.brain.x, p.z - this.brain.z));
+
+    this.updateTension(dt);
 
     // ---- дверь открывается ----
     if (this.doorOpenAt >= 0) {
@@ -447,6 +466,30 @@ export class Game {
     this.audio.setListener(p.x, EYE, p.z, p.forward().x, p.forward().z);
     this.ui.tick(dt);
     this.updateDebug();
+  }
+
+  /** Сердцебиение и виньетка: чем ближе существо по коридорам, тем чаще и заметнее. */
+  private updateTension(dt: number): void {
+    const T = CONFIG.tension;
+    const b = this.brain;
+    if (this.runTime >= this.threatSampleAt) {
+      this.threatSampleAt = this.runTime + T.sampleInterval;
+      const g = this.world.grid;
+      const d =
+        b.state === 'dormant' || this.creatureFrozen
+          ? Infinity
+          : g.pathDistance(g.worldToCell(b.x, b.z), g.worldToCell(this.player.x, this.player.z));
+      this.threatTarget = targetThreat(d, b.state, b.seesPlayer);
+    }
+    this.threat = approachThreat(this.threat, this.threatTarget, dt);
+    const interval = beatInterval(this.threat);
+    if (interval !== null && this.runTime - this.lastBeatAt >= interval) {
+      this.lastBeatAt = this.runTime;
+      this.audio.heartbeat(this.threat);
+    }
+    // в режиме уменьшенных эффектов виньетка не пульсирует, только плавно меняется
+    const beat = this.settings.reducedEffects ? 0 : Math.max(0, 1 - (this.runTime - this.lastBeatAt) / 0.35);
+    this.ui.setDanger(this.threat * T.vignetteMax * (0.78 + 0.22 * beat));
   }
 
   private doPulse(): void {
