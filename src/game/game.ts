@@ -17,6 +17,7 @@ import { ScanKind, ScanSystem } from '../scan/scanSystem';
 import { loadSettings, saveSettings, type Settings } from '../settings';
 import { UI } from '../ui/ui';
 import { Scheduler } from './scheduler';
+import { Decoy } from './decoy';
 import { approachThreat, beatInterval, targetThreat } from './tension';
 import { grainDataUrl } from '../render/textures';
 
@@ -46,9 +47,14 @@ export class Game {
   private readonly creatureView = new CreatureView();
   readonly player: PlayerController;
   readonly input: Input;
-  readonly audio = new AudioEngine();
+  readonly audio = new AudioEngine(this.world);
   private readonly ui: UI;
   private readonly scheduler = new Scheduler();
+  readonly decoy = new Decoy();
+  private readonly nut = new THREE.Mesh(
+    new THREE.TorusGeometry(.026, .012, 5, 6),
+    new THREE.MeshStandardMaterial({ color: 0xcbb792, roughness: .27, metalness: .68, emissive: 0x514226 }),
+  );
   private readonly playerLight: THREE.PointLight;
   private readonly echoLight: THREE.PointLight;
   private readonly debugMarker: THREE.Mesh;
@@ -88,21 +94,25 @@ export class Game {
   private threatTarget = 0;
   private threatSampleAt = 0;
   private lastBeatAt = -1e9;
+  private titleTime = 0;
+  private lastRender = -Infinity;
+  private slowSeconds = 0;
+  private resolutionScale = 1;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
-    this.scene.background = new THREE.Color(0x050606);
-    this.scene.fog = new THREE.FogExp2(0x050606, CONFIG.render.fogDensity);
+    this.scene.background = new THREE.Color(0x081116);
+    this.scene.fog = new THREE.FogExp2(0x081116, CONFIG.render.fogDensity);
     this.camera = new THREE.PerspectiveCamera(CONFIG.render.fov, 1, 0.05, 80);
     this.camera.rotation.order = 'YXZ';
 
     // свет: «угольная» база + адаптация глаз рядом с игроком
-    this.scene.add(new THREE.HemisphereLight(0x8c9894, 0x1a1816, CONFIG.render.ambient));
-    this.playerLight = new THREE.PointLight(0x9fb0aa, CONFIG.render.playerLight, CONFIG.render.playerLightDistance, 1.8);
+    this.scene.add(new THREE.HemisphereLight(0x87a8bb, 0x242323, CONFIG.render.ambient));
+    this.playerLight = new THREE.PointLight(0xb4d2d8, CONFIG.render.playerLight, CONFIG.render.playerLightDistance, 1.8);
     this.scene.add(this.playerLight);
     this.echoLight = new THREE.PointLight(0xb3200f, 0, 7, 1.6);
     this.scene.add(this.echoLight);
@@ -119,6 +129,10 @@ export class Game {
       patrol: d.patrol,
     });
     this.scene.add(this.creatureView.root);
+    this.creatureView.root.traverse(node => {
+      if (node instanceof THREE.Mesh && !node.material.transparent) node.castShadow = true;
+    });
+    this.scene.add(this.nut);
 
     // отладка: маркер последнего шума и путь существа
     this.debugMarker = new THREE.Mesh(
@@ -254,7 +268,7 @@ export class Game {
   toMenu(): void {
     this.phase = 'menu';
     this.input.releaseLock();
-    this.audio.stopAll();
+    this.audio.suspend();
     this.resetRun();
     this.ui.setHudVisible(false);
     this.ui.setNotice(null);
@@ -267,11 +281,14 @@ export class Game {
     this.scheduler.clear();
     this.scan.clear();
     this.brain.reset();
+    this.decoy.reset();
+    this.nut.visible = false;
+    this.ui.setDecoy(false);
     const d = this.world.data;
     const s = this.world.grid.cellCenter(d.start.cell);
     this.player.reset(s.x, s.z, d.start.yaw);
     this.visuals.setPowered(false);
-    this.visuals.doorLeaf.position.y = 1.125;
+    this.creatureView.update(this.brain, 1, 0, 26);
     this.runTime = 0;
     this.pulseCooldown = 0;
     this.pulses = 0;
@@ -281,6 +298,7 @@ export class Game {
     this.doorOpenAt = -1;
     this.echoLightAt = -1e9;
     this.echoLight.intensity = 0;
+    this.echoLight.color.setHex(0xe93314);
     this.moved = 0;
     this.pulseHintShown = false;
     this.lastStepCaption = -1e9;
@@ -295,11 +313,13 @@ export class Game {
     this.input.clear();
     this.ui.resetTransient();
     this.ui.setNotice(null);
-    this.ui.setObjective('Выбраться из сектора Н-2');
+    this.ui.setObjective('Найти щитовую и включить питание');
     this.ui.setPulse(1);
-    this.scheduler.after(0.8, () =>
-      this.ui.showHint('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> — идти &nbsp;·&nbsp; мышь — смотреть', 6),
-    );
+    this.scheduler.after(.8, () => {
+      if (!this.firstPulseDone && !this.answered && this.moved < 1) {
+        this.ui.showHint('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> — идти &nbsp;·&nbsp; мышь — смотреть', 6);
+      }
+    });
     this.scheduler.after(7, () => this.showPulseHint());
     // фоновые скрипы — только атмосфера, на прохождение не влияют
     const creaks: [number, number, number][] = [
@@ -325,11 +345,12 @@ export class Game {
     this.input.releaseLock();
     this.ui.setPrompt(null);
     this.ui.setNotice(null);
+    this.ui.setHudVisible(false);
     this.pendingEnd = { won };
     if (won) this.ui.setDanger(0);
     if (!won) {
       this.audio.caught();
-      this.ui.setFlash(true);
+      this.ui.setFlash(!this.settings.reducedEffects);
     }
     this.endScreenAt = performance.now() + (won ? 200 : 1300);
   }
@@ -354,34 +375,52 @@ export class Game {
     saveSettings(this.settings);
     this.audio.setVolume(this.settings.volume);
     this.audio.setMuted(this.settings.muted);
+    this.renderer.toneMappingExposure = 1.04 * this.settings.exposure;
+    this.renderer.shadowMap.enabled = !s.reducedEffects;
     document.body.classList.toggle('reduced', this.settings.reducedEffects);
     this.creatureView.setDebug(this.settings.debug);
     this.debugMarker.visible = false;
     this.debugPath.visible = this.settings.debug;
     if (!this.settings.debug) this.ui.setDebug(null);
     this.resize();
+    if (this.phase === 'paused') this.visuals.update(this.runTime, s.reducedEffects, this.threat);
   }
 
   private resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     const maxPr = this.settings.reducedEffects ? CONFIG.render.maxPixelRatioReduced : CONFIG.render.maxPixelRatio;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPr));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPr) * this.resolutionScale);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.lastRender = -Infinity;
   }
 
   // ======================================================== цикл
   private frame(): void {
     requestAnimationFrame(() => this.frame());
     const now = performance.now();
-    const realDt = Math.min(0.1, (now - this.lastFrame) / 1000);
+    // Меню не тратит ресурсы на сотни одинаковых кадров в секунду.
+    if (this.phase === 'menu' && now - this.lastRender < (this.settings.reducedEffects ? 250 : 1000 / 48)) return;
+    if ((this.phase === 'paused' || (this.endScreenAt < 0 && (this.phase === 'lost' || this.phase === 'won')))
+      && this.lastRender !== -Infinity) return;
+    this.lastRender = now;
+    const elapsed = (now - this.lastFrame) / 1000;
+    const realDt = Math.min(0.1, elapsed);
     this.lastFrame = now;
-    this.fpsAcc += realDt;
+    this.fpsAcc += elapsed;
     this.fpsFrames++;
     if (this.fpsAcc >= 0.5) {
       this.fps = this.fpsFrames / this.fpsAcc;
+      if (this.phase === 'playing' && !document.hidden) {
+        this.slowSeconds = this.fps < 27 ? this.slowSeconds + this.fpsAcc : 0;
+        if (this.slowSeconds > 1.4 && this.resolutionScale > .5) {
+          this.resolutionScale = Math.max(.5, this.resolutionScale * .76);
+          this.resize();
+          this.slowSeconds = 0;
+        }
+      }
       this.fpsAcc = 0;
       this.fpsFrames = 0;
     }
@@ -391,7 +430,8 @@ export class Game {
       this.showEndScreen(this.pendingEnd.won);
       this.pendingEnd = null;
     }
-    this.syncCamera();
+    if (this.phase === 'menu') this.titleShot(realDt);
+    else this.syncCamera();
     this.renderer.render(this.scene, this.camera);
     this.input.endFrame();
   }
@@ -403,6 +443,8 @@ export class Game {
     const px0 = p.x;
     const pz0 = p.z;
     if (this.doorOpenAt < 0) p.update(dt, this.input, this.settings);
+    const forward = p.forward();
+    this.audio.setListener(p.x, EYE, p.z, forward.x, forward.z, this.threat);
     this.moved += Math.hypot(p.x - px0, p.z - pz0);
     if (!this.pulseHintShown && this.moved > 2.5 && this.runTime > 3) this.showPulseHint();
 
@@ -416,7 +458,8 @@ export class Game {
 
     // ---- пробуждение, если игрок зашёл в техкоридор без импульса ----
     const pc = this.world.grid.worldToCell(p.x, p.z);
-    if (!this.answered && pc.x >= CONFIG.echo.wakeTriggerX) this.triggerAnswer(null);
+    if (!this.firstPulseDone && !this.answered && pc.x >= CONFIG.echo.wakeTriggerX) this.triggerAnswer(null);
+    if (this.doorOpenAt < 0) this.updateDecoy(dt);
 
     // ---- взаимодействие ----
     this.updateInteraction();
@@ -455,15 +498,20 @@ export class Game {
     // ---- дверь открывается ----
     if (this.doorOpenAt >= 0) {
       const k = Math.min(1, (this.runTime - this.doorOpenAt) / 1.4);
-      this.visuals.doorLeaf.position.y = 1.125 + k * 2.1;
+      this.visuals.doorLeaf.position.y = 1.125 + THREE.MathUtils.smoothstep(k, 0, 1) * 2.1;
       if (k >= 1) this.endRun(true);
     }
 
     // ---- свет ----
     const ea = this.runTime - this.echoLightAt;
     this.echoLight.intensity = ea < 0 || ea > 2.6 ? 0 : 3.2 * Math.sin(Math.min(1, ea / 2.6) * Math.PI) ** 1.5;
-    this.visuals.update(this.runTime, this.settings.reducedEffects);
-    this.audio.setListener(p.x, EYE, p.z, p.forward().x, p.forward().z);
+    if (this.doorOpenAt >= 0) {
+      const door = this.world.grid.faceFrame(this.world.data.door.cell, this.world.data.door.face);
+      this.echoLight.position.set(door.x - door.nx, 2.5, door.z - door.nz);
+      this.echoLight.color.setHex(0xc6eeff);
+      this.echoLight.intensity = 9 * THREE.MathUtils.smoothstep(this.runTime - this.doorOpenAt, 0, 1.4);
+    }
+    this.visuals.update(this.runTime, this.settings.reducedEffects, this.threat);
     this.ui.tick(dt);
     this.updateDebug();
   }
@@ -512,16 +560,18 @@ export class Game {
       fade: P.fadeTime,
       edgeRange: P.edgeRange,
       edgeFill: 0.72,
-      extraBox: this.brain.state === 'dormant' ? null : this.creatureView.bounds(this.brain),
+      extraBox: this.creatureView.bounds(this.brain),
+      focusObject: this.creatureView.root,
       focusRays: this.settings.reducedEffects ? 70 : 140,
     });
     const nx = p.x;
     const nz = p.z;
-    if (!this.firstPulseDone) {
+    if (!this.firstPulseDone && !this.answered) {
       this.firstPulseDone = true;
-      if (!this.answered) this.scheduler.after(CONFIG.echo.answerDelay, () => this.triggerAnswer({ x: nx, z: nz }));
+      this.scheduler.after(CONFIG.echo.answerDelay, () => this.triggerAnswer({ x: nx, z: nz }));
       return;
     }
+    this.firstPulseDone = true;
     const heard = this.brain.hearNoise(nx, nz, P.noiseRadius);
     if (heard) {
       this.scheduler.after(0.5, () => {
@@ -536,6 +586,9 @@ export class Game {
   private triggerAnswer(noise: { x: number; z: number } | null): void {
     if (this.answered) return;
     this.answered = true;
+    this.ui.hideHint();
+    this.ui.setDecoy(true);
+    this.visuals.wake(this.runTime);
     const b = this.brain;
     b.wake();
     if (noise) b.hearNoise(noise.x, noise.z, Infinity, true);
@@ -543,7 +596,7 @@ export class Game {
     this.audio.echoAnswer({ x: b.x, y: 1.8, z: b.z, occluded });
     this.emitEcho(b.x, b.z, CONFIG.echo.rays, CONFIG.echo.range, 1);
     this.ui.showCaption(`${this.dirArrow(b.x, b.z)} чужой отклик ${this.dirWord(b.x, b.z)}`, 'threat', 3.4);
-    this.ui.setObjective('Включить питание выхода: щитовая в техническом коридоре', true);
+    this.ui.setObjective('Включить питание выхода в щитовой', true);
     if (noise)
       this.scheduler.after(2.6, () =>
         this.ui.showHint('Оно идёт на звук. Уйдите с места импульса и спрячьтесь за углом', 7),
@@ -574,6 +627,37 @@ export class Game {
   }
 
   // ======================================================== взаимодействие
+  private updateDecoy(dt: number) {
+    const p = this.player;
+    const d = this.decoy;
+    if (this.input.consume('KeyR') && !d.used) {
+      if (!this.answered) {
+        this.ui.showHint('Приберегите гайку до первого чужого отклика', 2.4);
+        return;
+      }
+      d.throw(p.x, p.z, p.yaw, p.pitch);
+      this.ui.setDecoy(false);
+      this.ui.hideHint();
+      this.nut.visible = true;
+    }
+    if (!d.flying) return;
+    d.step(this.world, dt, index => {
+      const occluded = !this.world.visible(p.x, p.z, d.x, d.z);
+      this.audio.metalImpact({ x: d.x, y: d.y, z: d.z, occluded }, index);
+      if (index > 0) return;
+      if (this.brain.seesPlayer) {
+        this.ui.showCaption('Оно видит вас. Спрячьтесь за углом', 'threat', 2);
+        return;
+      }
+      const heard = this.brain.hearNoise(d.x, d.z, CONFIG.decoy.noiseRadius);
+      this.ui.showCaption(`${this.dirArrow(d.x, d.z)} звон ${this.dirWord(d.x, d.z)}`, 'info', 1.7);
+      if (heard) this.creatureView.flare(this.runTime);
+    });
+    this.nut.position.set(d.x, d.y, d.z);
+    if (d.flying) this.nut.rotation.set(this.runTime * 19, this.runTime * 13, 0);
+    else this.nut.rotation.set(Math.PI / 2, 0, 0);
+  }
+
   private updateInteraction(): void {
     const p = this.player;
     const f = p.forward();
@@ -622,7 +706,7 @@ export class Game {
 
   private activatePanel(): void {
     this.powered = true;
-    this.visuals.setPowered(true);
+    this.visuals.setPowered(true, this.runTime);
     const pf = this.world.grid.faceFrame(this.world.data.panel.cell, this.world.data.panel.face);
     const df = this.world.grid.faceFrame(this.world.data.door.cell, this.world.data.door.face);
     this.audio.panel({ x: pf.x, y: 1.5, z: pf.z, occluded: false });
@@ -632,23 +716,60 @@ export class Game {
       this.triggerAnswer(null);
     }
     this.brain.hearNoise(pf.x + pf.nx * 0.8, pf.z + pf.nz * 0.8, CONFIG.panel.noiseRadius, true);
-    this.ui.showCaption('Щиток загудел. Далеко у выхода пискнул сигнал', 'info', 3.5);
-    this.ui.setObjective('Питание подано. Вернуться к аварийному выходу', true);
+    this.ui.showCaption('Гул щитка. Вдалеке отозвался замок', 'info', 3.5);
+    this.ui.setObjective('Вернуться к выходу по зелёным огням', true);
     this.scheduler.after(3.2, () =>
-      this.ui.showHint('Оно идёт на шум щитка. Уходите другим путём: по памяти или с импульсом', 7),
+      this.ui.showHint('Слушатель идёт к щитку. Вернитесь к выходу другим путём', 7),
     );
   }
 
   // ======================================================== камера, отладка
+  /** Тот же коридор и та же модель. Меню не двигает противника в симуляции. */
+  private titleShot(dt: number): void {
+    const reduced = this.settings.reducedEffects;
+    if (!reduced) this.titleTime += dt;
+    const t = this.titleTime;
+    const cam = this.camera;
+    const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
+    const offset = w > h ? .176 : .105;
+    cam.fov = 62;
+    cam.setViewOffset(w, h, -offset * w, 0, w, h);
+    cam.position.set(16.87 + .08 * Math.sin(t * .26), 1.19 + .019 * Math.sin(t * .45), 9.18);
+    cam.rotation.set(.008, -Math.PI / 2, 0, 'YXZ');
+    this.creatureView.update({
+      x: 21.26, z: 9.07, yaw: Math.PI / 2 - .09, state: 'listen',
+      speed: 0, hunting: false, seesPlayer: false,
+    }, reduced ? 1 : dt, t * .43, 4.4);
+    this.playerLight.position.set(17.4, 2.21, 8.7);
+    this.playerLight.color.setHex(0x82d7ff);
+    this.playerLight.intensity = 3.5;
+    this.echoLight.position.set(22.3, .99, 9);
+    this.echoLight.color.setHex(0xff4021);
+    this.echoLight.intensity = 4.7;
+    this.visuals.update(t, reduced, 0, true);
+  }
+
   private syncCamera(): void {
+    if (this.camera.view?.enabled) {
+      this.camera.fov = CONFIG.render.fov;
+      this.camera.clearViewOffset();
+      this.playerLight.color.setHex(0xb4d2d8);
+      this.playerLight.intensity = CONFIG.render.playerLight;
+    }
     const p = this.player;
     const bobOn = !this.settings.reducedEffects && this.phase === 'playing';
     const bobY = bobOn ? Math.sin(p.bob) * 0.035 : 0;
     let shake = 0;
-    if (this.phase === 'lost' && !this.settings.reducedEffects) shake = 0.012;
+    if (this.phase === 'lost' && this.pendingEnd && !this.settings.reducedEffects) shake = 0.012;
     this.camera.position.set(p.x + (Math.random() - 0.5) * shake, EYE + bobY + (Math.random() - 0.5) * shake, p.z);
     this.camera.rotation.y = p.yaw;
     this.camera.rotation.x = p.pitch;
+    if (this.phase === 'lost' && !this.settings.reducedEffects) {
+      const k = this.pendingEnd ? THREE.MathUtils.smoothstep(1.3 - (this.endScreenAt - performance.now()) / 1000, 0, .3) : 1;
+      const yaw = Math.atan2(p.x - this.brain.x, p.z - this.brain.z);
+      this.camera.rotation.y += k * Math.atan2(Math.sin(yaw - p.yaw), Math.cos(yaw - p.yaw));
+      this.camera.rotation.x *= 1 - k;
+    }
     const f = p.forward();
     this.playerLight.position.set(p.x + f.x * 0.3, EYE + 0.2, p.z + f.z * 0.3);
     this.scan.setTime(this.runTime, this.renderer.getPixelRatio(), this.settings.reducedEffects);

@@ -4,6 +4,7 @@ import { CONFIG } from './config';
 export interface Settings {
   sensitivity: number; // 0.2 … 3
   volume: number; // 0 … 1
+  exposure: number; // 0.6 … 1.8
   muted: boolean;
   reducedEffects: boolean;
   debug: boolean;
@@ -16,6 +17,7 @@ export function defaultSettings(): Settings {
   return {
     sensitivity: CONFIG.input.sensitivityDefault,
     volume: CONFIG.audio.masterDefault,
+    exposure: 1,
     muted: false,
     reducedEffects: reduceMotion,
     debug: false,
@@ -31,6 +33,7 @@ export function loadSettings(): Settings {
     return {
       sensitivity: clampNum(p.sensitivity, 0.2, 3, d.sensitivity),
       volume: clampNum(p.volume, 0, 1, d.volume),
+      exposure: clampNum(p.exposure, 0.6, 1.8, d.exposure),
       muted: typeof p.muted === 'boolean' ? p.muted : d.muted,
       reducedEffects: typeof p.reducedEffects === 'boolean' ? p.reducedEffects : d.reducedEffects,
       // режим отладки не запоминается: по умолчанию всегда выключен

@@ -8,6 +8,8 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Box3, LevelWorld } from '../level/world';
 import { buildEdges, type EdgeSeg } from './edges';
+import { SurfaceWaves } from './surfaceWaves';
+import { Traces } from './traces';
 
 export enum ScanKind {
   Player = 0,
@@ -29,85 +31,69 @@ export interface ScanEmitOptions {
   /** доля контурных кусков, которые проявятся (остальные — пропуски) */
   edgeFill: number;
   extraBox?: Box3 | null;
+  /** Текущая поза существа. Используется только вместе с extraBox. */
+  focusObject?: THREE.Object3D;
   /** дополнительные лучи, нацеленные в extraBox (силуэт существа проявляется точками, если он на виду) */
   focusRays?: number;
 }
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
-const POINT_VERT = /* glsl */ `
+const SIGNAL = /* glsl */ `
   attribute float aBirth;
   attribute float aKind;
   attribute vec3 aLife; // hold, fade, strength
   uniform float uTime;
-  uniform float uPixel;
   uniform float uReduced;
   uniform float uResidual;
   uniform float uResidualTime;
   varying float vI;
   varying float vKind;
-  void main() {
+  varying float vFront;
+  void sampleSignal() {
     float age = uTime - aBirth;
-    float fadeIn = mix(0.05, 0.28, uReduced);
-    float i = 0.0;
-    if (age >= 0.0) {
-      float hold = aLife.x;
-      float fade = aLife.y;
-      if (age < fadeIn) i = age / fadeIn;
-      else if (age < hold) i = 1.0;
-      else if (age < hold + fade) i = mix(1.0, uResidual, smoothstep(0.0, 1.0, (age - hold) / fade));
-      else i = uResidual * (1.0 - clamp((age - hold - fade) / uResidualTime, 0.0, 1.0));
-      // короткая вспышка фронта волны (в режиме уменьшенных эффектов отключена)
-      i += (1.0 - uReduced) * 0.6 * exp(-age * 14.0) * step(0.0, age);
-    }
-    vI = i * aLife.z;
+    float rise = smoothstep(0.0, mix(0.035, 0.32, uReduced), age);
+    float fall = age - aLife.x;
+    float level = mix(1.0, uResidual, smoothstep(0.0, max(aLife.y, 0.001), fall));
+    float tail = 1.0 - smoothstep(0.0, uResidualTime, fall - aLife.y);
+    vI = rise * level * tail * aLife.z;
+    vFront = (1.0 - uReduced) * (1.0 - smoothstep(0.0, 0.34, age));
     vKind = aKind;
+  }
+`;
+
+const POINT_VERT = /* glsl */ `
+  ${SIGNAL}
+  uniform float uPixel;
+  void main() {
+    sampleSignal();
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
-    float size = clamp(9.0 / max(0.3, -mv.z), 1.8, 6.0) * uPixel;
-    gl_PointSize = vI > 0.003 ? size : 0.0;
+    float size = clamp(25.0 / max(0.3, -mv.z), 8.5, 21.0);
+    gl_PointSize = size * (1.0 + 0.36 * vFront) * uPixel;
+    if (vI < 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 `;
 
 const POINT_FRAG = /* glsl */ `
   varying float vI;
   varying float vKind;
+  varying float vFront;
   void main() {
-    vec2 c = gl_PointCoord - 0.5;
-    float d = length(c);
-    if (d > 0.5) discard;
-    float soft = smoothstep(0.5, 0.1, d);
-    vec3 cyan = vec3(0.42, 0.92, 1.0);
-    vec3 red = vec3(0.75, 0.10, 0.06);
-    vec3 col = mix(cyan, red, vKind);
-    gl_FragColor = vec4(col * vI * soft, 1.0);
+    vec2 c = gl_PointCoord * 2.0 - 1.0;
+    float d = dot(c, c);
+    float halo = exp2(-6.0 * d) * 0.26 + exp2(-23.0 * d) * 0.32;
+    float bead = 1.0 - smoothstep(0.005, 0.041, d);
+    vec3 color = mix(vec3(0.08, 0.78, 1.0), vec3(1.0, 0.10, 0.02), vKind);
+    vec3 core = mix(vec3(0.73, 0.98, 1.0), vec3(1.0, 0.42, 0.13), vKind);
+    gl_FragColor = vec4((core * bead + color * halo * (1.0 + vFront)) * vI, 1.0);
   }
 `;
 
 const LINE_VERT = /* glsl */ `
-  attribute float aBirth;
-  attribute float aKind;
-  attribute vec3 aLife;
-  uniform float uTime;
-  uniform float uReduced;
-  uniform float uResidual;
-  uniform float uResidualTime;
-  varying float vI;
-  varying float vKind;
+  ${SIGNAL}
   void main() {
-    float age = uTime - aBirth;
-    float fadeIn = mix(0.08, 0.35, uReduced);
-    float i = 0.0;
-    if (age >= 0.0) {
-      float hold = aLife.x;
-      float fade = aLife.y;
-      if (age < fadeIn) i = age / fadeIn;
-      else if (age < hold) i = 1.0;
-      else if (age < hold + fade) i = mix(1.0, uResidual * 0.7, smoothstep(0.0, 1.0, (age - hold) / fade));
-      else i = uResidual * 0.7 * (1.0 - clamp((age - hold - fade) / uResidualTime, 0.0, 1.0));
-    }
-    vI = i * aLife.z;
-    vKind = aKind;
+    sampleSignal();
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
@@ -115,16 +101,19 @@ const LINE_VERT = /* glsl */ `
 const LINE_FRAG = /* glsl */ `
   varying float vI;
   varying float vKind;
+  varying float vFront;
   void main() {
     if (vI < 0.003) discard;
-    vec3 cyan = vec3(0.30, 0.85, 0.95);
-    vec3 red = vec3(0.65, 0.08, 0.05);
-    gl_FragColor = vec4(mix(cyan, red, vKind) * vI, 1.0);
+    vec3 cyan = vec3(0.22, 0.81, 0.94);
+    vec3 red = vec3(0.99, 0.17, 0.04);
+    gl_FragColor = vec4(mix(cyan, red, vKind) * vI * (0.78 + vFront), 1.0);
   }
 `;
 
 export class ScanSystem {
   readonly group = new THREE.Group();
+  private readonly waves: SurfaceWaves;
+  private readonly traces: Traces;
   private readonly capacity: number;
   private readonly pos: Float32Array;
   private readonly birth: Float32Array;
@@ -145,6 +134,8 @@ export class ScanSystem {
   lastEmit: { ox: number; oy: number; oz: number; points: number[] } | null = null;
 
   constructor(private readonly world: LevelWorld) {
+    this.traces = new Traces(world, this.group);
+    this.waves = new SurfaceWaves(world, this.group);
     const P = CONFIG.pulse;
     this.capacity = (P.rays + 160) * P.pointBuffer + CONFIG.echo.rays * 3;
     this.pos = new Float32Array(this.capacity * 3);
@@ -213,6 +204,8 @@ export class ScanSystem {
   }
 
   setTime(t: number, pixelRatio: number, reduced: boolean): void {
+    this.waves.setTime(t, reduced);
+    this.traces.setTime(t, reduced);
     this.pointMat.uniforms.uTime.value = t;
     this.pointMat.uniforms.uPixel.value = pixelRatio;
     this.pointMat.uniforms.uReduced.value = reduced ? 1 : 0;
@@ -220,6 +213,8 @@ export class ScanSystem {
 
   /** Полная очистка (перезапуск попытки). */
   clear(): void {
+    this.waves.clear();
+    this.traces.clear();
     this.birth.fill(-1e6);
     this.eBirth.fill(-1e6);
     this.cursor = 0;
@@ -229,9 +224,23 @@ export class ScanSystem {
   }
 
   emit(o: ScanEmitOptions): number {
+    this.waves.emit(o);
+    if (o.kind === ScanKind.Player) this.traces.emit(o);
     const pts: number[] = [];
     const rot = this.pulseIndex++ * 0.61;
-    let made = 0;
+    const add = (px: number, py: number, pz: number, d: number, strength: number) => {
+      const idx = this.cursor;
+      this.cursor = (this.cursor + 1) % this.capacity;
+      this.pos[idx * 3] = px;
+      this.pos[idx * 3 + 1] = py;
+      this.pos[idx * 3 + 2] = pz;
+      this.birth[idx] = o.time + d / o.waveSpeed;
+      this.kind[idx] = o.kind;
+      this.life[idx * 3] = o.hold;
+      this.life[idx * 3 + 1] = o.fade;
+      this.life[idx * 3 + 2] = strength * (1 - 0.55 * (d / o.range));
+      pts.push(px, py, pz);
+    };
     for (let i = 0; i < o.rays; i++) {
       // спираль Фибоначчи по сфере, слегка срезанная сверху и снизу
       const u = (i + 0.5) / o.rays;
@@ -241,28 +250,26 @@ export class ScanSystem {
       const dx = Math.cos(th) * r;
       const dz = Math.sin(th) * r;
       const hit = this.world.raycast(o.x, o.y, o.z, dx, dy, dz, o.range, o.extraBox);
-      if (!hit) continue;
+      if (!hit || (hit.kind === 2 && o.focusObject && o.focusRays)) continue;
       const back = 0.025;
-      const px = hit.x - dx * back;
-      const py = hit.y - dy * back;
-      const pz = hit.z - dz * back;
-      const idx = this.cursor;
-      this.cursor = (this.cursor + 1) % this.capacity;
-      this.pos[idx * 3] = px;
-      this.pos[idx * 3 + 1] = py;
-      this.pos[idx * 3 + 2] = pz;
-      this.birth[idx] = o.time + hit.t / o.waveSpeed;
-      this.kind[idx] = o.kind;
-      const fall = 1 - 0.55 * (hit.t / o.range);
-      this.life[idx * 3] = o.hold;
-      this.life[idx * 3 + 1] = o.fade;
-      this.life[idx * 3 + 2] = fall * (hit.kind === 2 ? 1.25 : 1);
-      pts.push(px, py, pz);
-      made++;
+      add(hit.x - dx * back, hit.y - dy * back, hit.z - dz * back, hit.t, hit.kind === 2 ? 1.25 : 1);
     }
-    // прицельные лучи в бокс существа — обычные лучи, стены их тоже перекрывают
+    // Фиксируем именно ту позу, в которой импульс застал Слушателя. После
+    // его шага остаётся призрачный силуэт, а не прямоугольник коллайдера.
     const fb = o.extraBox;
-    if (fb && o.focusRays) {
+    if (fb && o.focusRays && o.focusObject) {
+      const cx = (fb.minX + fb.maxX) / 2;
+      const cz = (fb.minZ + fb.maxZ) / 2;
+      if (Math.hypot(cx - o.x, cz - o.z) < o.range + 1) {
+        samplePose(o.focusObject, o.focusRays, this.pulseIndex, (p) => {
+          const dx = p.x - o.x, dy = p.y - o.y, dz = p.z - o.z;
+          const d = Math.hypot(dx, dy, dz);
+          if (d > o.range || d < 0.025) return;
+          if (this.world.raycast(o.x, o.y, o.z, dx / d, dy / d, dz / d, d)) return;
+          add(p.x - dx * 0.018 / d, p.y - dy * 0.018 / d, p.z - dz * 0.018 / d, d, 1.22);
+        });
+      }
+    } else if (fb && o.focusRays) {
       for (let i = 0; i < o.focusRays; i++) {
         const tx = fb.minX + (fb.maxX - fb.minX) * hash01(i * 7 + this.pulseIndex * 131);
         const ty = fb.minY + (fb.maxY - fb.minY) * hash01(i * 13 + 5 + this.pulseIndex * 17);
@@ -277,21 +284,7 @@ export class ScanSystem {
         dz /= l;
         const hit = this.world.raycast(o.x, o.y, o.z, dx, dy, dz, o.range, fb);
         if (!hit || hit.kind !== 2) continue; // перекрыто — точку не ставим
-        const idx = this.cursor;
-        this.cursor = (this.cursor + 1) % this.capacity;
-        const px = hit.x - dx * 0.025;
-        const py = hit.y - dy * 0.025;
-        const pz = hit.z - dz * 0.025;
-        this.pos[idx * 3] = px;
-        this.pos[idx * 3 + 1] = py;
-        this.pos[idx * 3 + 2] = pz;
-        this.birth[idx] = o.time + hit.t / o.waveSpeed;
-        this.kind[idx] = o.kind;
-        this.life[idx * 3] = o.hold;
-        this.life[idx * 3 + 1] = o.fade;
-        this.life[idx * 3 + 2] = 1.2 * (1 - 0.5 * (hit.t / o.range));
-        pts.push(px, py, pz);
-        made++;
+        add(hit.x - dx * 0.025, hit.y - dy * 0.025, hit.z - dz * 0.025, hit.t, 1.25);
       }
     }
     // контуры: только видимые из точки импульса куски, с пропусками
@@ -304,11 +297,12 @@ export class ScanSystem {
       const d = Math.hypot(dx, dy, dz);
       if (d > o.edgeRange) continue;
       if (hash01(i * 31 + seed) > o.edgeFill) continue;
-      if (!this.world.visible(o.x, o.z, e.px, e.pz)) continue;
-      const b = o.time + d / o.waveSpeed;
+      if (this.world.raycast(o.x, o.y, o.z, dx / d, dy / d, dz / d, d, o.extraBox)) continue;
       const strength = e.weight * (1 - 0.7 * (d / o.edgeRange));
       for (let k = 0; k < 2; k++) {
-        this.eBirth[i * 2 + k] = b;
+        const j = i * 6 + k * 3;
+        const dist = Math.hypot(this.ePos[j] - o.x, this.ePos[j + 1] - o.y, this.ePos[j + 2] - o.z);
+        this.eBirth[i * 2 + k] = o.time + dist / o.waveSpeed;
         this.eKind[i * 2 + k] = o.kind;
         this.eLife[(i * 2 + k) * 3] = o.hold;
         this.eLife[(i * 2 + k) * 3 + 1] = o.fade;
@@ -317,7 +311,7 @@ export class ScanSystem {
     }
     this.lastEmit = { ox: o.x, oy: o.y, oz: o.z, points: pts };
     this.markDirty();
-    return made;
+    return pts.length / 3;
   }
 
   /** Сколько точек сейчас видимо (для отладки/тестов). */
@@ -337,6 +331,45 @@ export class ScanSystem {
         const a = g.getAttribute(name) as THREE.BufferAttribute;
         a.needsUpdate = true;
       }
+  }
+}
+
+/** Выборка на треугольниках в текущей позе. Сложность O(меши + точки),
+ * без перебора всех треугольников для каждого луча. */
+function samplePose(root: THREE.Object3D, count: number, seed: number, visit: (p: THREE.Vector3) => void) {
+  root.updateWorldMatrix(true, true);
+  const parts: { mesh: THREE.Mesh; end: number }[] = [];
+  const size = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  let total = 0;
+  root.traverseVisible((mesh) => {
+    if (!(mesh instanceof THREE.Mesh) || mesh.material.transparent) return;
+    const geo = mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    geo.boundingBox!.getSize(size).multiply(mesh.scale);
+    // Приближаем площадь по габаритам части тела, чтобы руки и ноги не
+    // терялись на фоне мелких деталей с большим числом треугольников.
+    total += size.x * size.y + size.y * size.z + size.z * size.x;
+    parts.push({ mesh, end: total });
+  });
+  if (total <= 0) return;
+  let j = 0;
+  for (let i = 0; i < count; i++) {
+    while (parts[j].end < (i + 0.5) / count * total) j++;
+    const mesh = parts[j].mesh;
+    const { index, attributes } = mesh.geometry;
+    const pos = attributes.position;
+    const n = seed * 1237 + i * 3;
+    const offset = 3 * Math.floor(hash01(n) * (index?.count ?? pos.count) / 3);
+    const a = Math.sqrt(hash01(n + 1));
+    const b = a * hash01(n + 2);
+    p.set(0, 0, 0);
+    for (let k = 0; k < 3; k++) {
+      v.fromBufferAttribute(pos, index ? index.getX(offset + k) : offset + k);
+      p.addScaledVector(v, k === 0 ? 1 - a : k === 1 ? a - b : b);
+    }
+    visit(p.applyMatrix4(mesh.matrixWorld));
   }
 }
 

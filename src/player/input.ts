@@ -18,6 +18,7 @@ export class Input {
 
   constructor(private readonly target: HTMLElement) {
     window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLButtonElement && e.code === 'Space')) return;
       if (isGameKey(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
       this.keys.add(e.code);
@@ -111,6 +112,7 @@ function isGameKey(code: string): boolean {
     code === 'KeyS' ||
     code === 'KeyD' ||
     code === 'KeyQ' ||
+    code === 'KeyR' ||
     code === 'KeyE' ||
     code === 'Space' ||
     code.startsWith('Arrow')

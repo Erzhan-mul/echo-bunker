@@ -11,9 +11,9 @@
  *
  * Результат: таблица PASS/FAIL в консоли, скриншоты в playtest-output/.
  * Флаги: --headed (видимое окно), --url=http://... (не поднимать свой сервер),
- *        --shots=docs/screenshots (куда класть скриншоты).
+ *        --software (SwiftShader), --shots=docs/screenshots (куда класть скриншоты).
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { preview } from 'vite';
 import { mkdirSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -48,27 +48,8 @@ function findBrowser() {
 
 async function startServer() {
   if (args.url) return { url: args.url, stop() {} };
-  const proc = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-    shell: process.platform === 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  await new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('vite preview не запустился за 20 с')), 20000);
-    proc.stdout.on('data', (d) => {
-      if (String(d).includes(String(PORT))) {
-        clearTimeout(t);
-        resolve();
-      }
-    });
-    proc.on('exit', (c) => reject(new Error('vite preview завершился с кодом ' + c)));
-  });
-  return {
-    url: `http://localhost:${PORT}/`,
-    stop() {
-      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/t', '/f']);
-      else proc.kill();
-    },
-  };
+  const server = await preview({ preview: { host: '127.0.0.1', port: PORT, strictPort: true, open: false } });
+  return { url: `http://127.0.0.1:${PORT}/`, stop: () => server.close() };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -77,11 +58,10 @@ async function main() {
   const executablePath = findBrowser();
   if (!executablePath) throw new Error('Не найден Edge или Chrome. Установите один из них.');
   const server = await startServer();
-  process.on('exit', () => server.stop());
   const browser = await chromium.launch({
     executablePath,
     headless: !args.headed,
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+    args: [...(args.software ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
@@ -150,6 +130,25 @@ async function main() {
 
   // ================================================================ 1. запуск
   check('Меню видно при загрузке', await visible('#menu'));
+  await shot('00-title');
+  await page.click('#btn-controls');
+  check('В меню доступно управление', await visible('#controls'));
+  await page.keyboard.press('Escape');
+  await page.click('#btn-settings');
+  await page.check('#set-reduced');
+  await page.check('#set-mute');
+  await page.locator('#set-exposure').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.reload();
+  await page.waitForFunction(() => !!window.__echo);
+  await page.click('#btn-settings');
+  check('Яркость, звук и уменьшенные эффекты сохраняются', await page.isChecked('#set-reduced') &&
+    await page.isChecked('#set-mute') && (await page.inputValue('#set-exposure')) === '1.05');
+  await page.uncheck('#set-reduced');
+  await page.uncheck('#set-mute');
+  await page.locator('#set-exposure').focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.click('#btn-settings-back');
   await page.click('#btn-play');
   let s = await waitState((x) => x.phase === 'playing', 20000, 'старт');
   check('«Играть» запускает игру', s.phase === 'playing');
@@ -212,7 +211,8 @@ async function main() {
   await waitGameTime(0.1);
   s = await S();
   check('Повторный Q во время восстановления не срабатывает', s.pulse.count === 1);
-  await waitGameTime(0.45);
+  check('Волна на развилке проявляет отпечатки на стене', s.traces > 0);
+  await waitGameTime(0.12);
   await shot('02-pulse-junction');
   s = await waitState((x) => x.answered, 30000, 'ответ');
   check('После первого импульса звучит чужой ответ', s.answered);
@@ -232,6 +232,7 @@ async function main() {
   // ================================================================ 4. прячемся: уходим от места импульса за угол (пешком)
   await walkTo(6, 6); // боковая часть стартовой ниши — за углом от развилки
   await api('setLook', 0, 0);
+  check('Отпечатки гаснут после импульса', (await S()).traces === 0);
   s = await waitState((x) => x.creature.state === 'search' || x.phase !== 'playing', 120000, 'поиск');
   check('Существо дошло до места шума и ищет там, а не у игрока', s.phase === 'playing' && Math.hypot(s.creature.x - pulsePos.x, s.creature.z - pulsePos.z) < 1.0, `существо ${s.creature.x.toFixed(1)},${s.creature.z.toFixed(1)}`);
   await shot('04-hiding');
@@ -330,12 +331,47 @@ async function main() {
   await waitGameTime(0.2);
   check('Режим отладки выключается', !(await visible('#debug')));
 
+  // Проверка отвлечения в прямом коридоре без подмены реакции ИИ.
+  await page.keyboard.press('KeyR');
+  await waitGameTime(.2);
+  check('Гайка остаётся до первого отклика', !(await S()).decoy.used);
+  await api('teleport', 23, 9, -Math.PI / 2);
+  await waitState(x => x.answered);
+  await page.keyboard.press('KeyR');
+  s = await waitState(x => x.decoy.used && !x.decoy.flying, 30000, 'бросок');
+  const target = s.creature.lastNoise;
+  check('Слушатель идёт на звон впереди игрока', target && target.x > 30 && target.x < 35 && Math.abs(target.z - 9) < .1);
+  await api('setLook', Math.PI / 2, 0);
+  await page.keyboard.press('KeyR');
+  await waitGameTime(.5);
+  s = await S();
+  check('Повторный бросок невозможен', !s.decoy.flying && target?.x === s.creature.lastNoise?.x);
+  await page.keyboard.press('Escape');
+  await page.click('#btn-pause-controls');
+  await page.click('#btn-controls-back');
+  check('Из управления можно вернуться на паузу', await visible('#pause'));
+  await page.click('#btn-restart');
+  await waitGameTime(.2);
+  check('На новой попытке гайка возвращается', !(await S()).decoy.used);
+  await api('teleport', 23, 9, -Math.PI / 2);
+  await waitState(x => x.answered);
+  await page.keyboard.press('KeyQ');
+  await waitGameTime(.32);
+  s = await S();
+  check('После пробуждения без импульса первый Q тоже слышен', Math.abs(s.creature.lastNoise?.x - 23) < .1);
+  await api('teleport', 13, 13, 0);
+  await waitState(x => x.pulse.cooldown === 0);
+  await page.keyboard.press('KeyQ');
+  await waitGameTime(.45);
+  check('В укрытии проявляется след', (await S()).traces > 0);
+  await shot('09-trace');
+
   check('Нет ошибок JavaScript в консоли', errors.length === 0, errors.slice(0, 3).join(' | '));
   s = await S();
-  console.log(`\nFPS в этом браузере: ${s.fps.toFixed(0)} (headless SwiftShader — программный рендер, медленнее реальной видеокарты)`);
+  console.log(`\nFPS в этом браузере: ${s.fps.toFixed(0)} (${args.software ? "SwiftShader" : "стандартный WebGL"})`);
 
   await browser.close();
-  server.stop();
+  await server.stop();
   const failed = results.filter((r) => !r.ok);
   console.log(`\nИтого: ${results.length - failed.length}/${results.length} PASS`);
   process.exit(failed.length ? 1 : 0);

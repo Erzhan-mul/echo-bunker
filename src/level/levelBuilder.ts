@@ -15,28 +15,24 @@ import {
   metalPlate,
   rng,
 } from '../render/textures';
-import type { Face, LightDef } from './mapData';
+import type { Face } from './mapData';
+import { wetFloor } from '../render/atmosphere';
+import { bunkerFittings } from './fittings';
+import { circuit } from './lighting';
+import { Cell } from './grid';
+import { stairwell } from './stairwell';
 import type { LevelWorld } from './world';
-
-export interface FlickerLight {
-  light: THREE.PointLight;
-  base: number;
-  flicker: boolean;
-  seed: number;
-  role?: LightDef['role'];
-}
 
 export interface LevelVisuals {
   root: THREE.Group;
-  /** меши, с которыми работает depth-test точек импульса */
-  lights: FlickerLight[];
   doorLeaf: THREE.Mesh;
   doorLamp: THREE.Mesh;
   exitSign: THREE.Mesh;
   panelLamp: THREE.Mesh;
   panelLever: THREE.Object3D;
-  setPowered(on: boolean): void;
-  update(time: number, reduced: boolean): void;
+  setPowered(on: boolean, time?: number): void;
+  wake(time: number): void;
+  update(time: number, reduced: boolean, threat?: number, title?: boolean): void;
 }
 
 const H = CONFIG.world.wallHeight;
@@ -50,15 +46,17 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
   // ---------- материалы ----------
   const wallTex = concreteWall();
   const floorTex = concreteFloor();
-  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex.map, bumpMap: wallTex.bump, bumpScale: 2.2, roughness: 0.95 });
-  const floorMat = new THREE.MeshStandardMaterial({ map: floorTex.map, bumpMap: floorTex.bump, bumpScale: 1.5, roughness: 0.9 });
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex.map, bumpMap: wallTex.bump, bumpScale: .014, roughness: .69 });
+  const floorMat = new THREE.MeshStandardMaterial({ map: floorTex.map, bumpMap: floorTex.bump, bumpScale: .016, roughness: .96, roughnessMap: floorTex.wet });
   const ceilMat = new THREE.MeshStandardMaterial({ map: concreteCeiling(), roughness: 1 });
-  const pipeMat = new THREE.MeshStandardMaterial({ color: 0x3a3d3b, roughness: 0.55, metalness: 0.55 });
+  const pipeMat = new THREE.MeshStandardMaterial({ color: 0x717270, roughness: .42, metalness: .43 });
   const darkMetal = new THREE.MeshStandardMaterial({ map: metalPlate(3), roughness: 0.6, metalness: 0.5 });
   const doorMat = new THREE.MeshStandardMaterial({ map: metalPlate(9, [64, 72, 70]), roughness: 0.55, metalness: 0.6 });
   const crateMat = new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.85 });
   const lockerMat = new THREE.MeshStandardMaterial({ map: metalPlate(21, [58, 66, 70]), roughness: 0.6, metalness: 0.45 });
-  const hazardMat = new THREE.MeshStandardMaterial({ map: hazardStripes(), roughness: 0.8 });
+  const hazardMap = hazardStripes();
+  hazardMap.repeat.x = 4;
+  const hazardMat = new THREE.MeshStandardMaterial({ map: hazardMap, roughness: 0.8 });
 
   // ---------- стены / пол / потолок одной геометрией ----------
   const wallPos: number[] = [];
@@ -130,7 +128,7 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
           [-x0 / T, H / T],
           [-x1 / T, H / T],
         ]);
-      if (grid.isSolid(x - 1, z))
+      if (grid.isSolid(x - 1, z) && grid.get(x - 1, z) !== Cell.Door)
         pushQuad(wallPos, wallNrm, wallUv, V(x0, 0, z1), V(x0, 0, z0), V(x0, H, z0), V(x0, H, z1), V(1, 0, 0), [
           [-z1 / T, 0],
           [-z0 / T, 0],
@@ -153,7 +151,9 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
     return g;
   };
   root.add(new THREE.Mesh(mkGeo(wallPos, wallNrm, wallUv), wallMat));
-  root.add(new THREE.Mesh(mkGeo(floorPos, floorNrm, floorUv), floorMat));
+  const floor = mkGeo(floorPos, floorNrm, floorUv);
+  const water = wetFloor(floor, floorTex.wet);
+  root.add(new THREE.Mesh(floor, floorMat), water, bunkerFittings(world));
   root.add(new THREE.Mesh(mkGeo(ceilPos, ceilNrm, ceilUv), ceilMat));
 
   // ---------- трубы ----------
@@ -201,31 +201,7 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
     root.add(box);
   }
 
-  // ---------- потолочные лампы в решётках ----------
-  const cageMat = new THREE.MeshStandardMaterial({ color: 0x2b2d2c, roughness: 0.6, metalness: 0.6 });
-  const bulbMat = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0x7f8f88, emissiveIntensity: 0.5 });
-  const deadBulbMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4 });
-  for (const c of world.data.ceilingLamps) {
-    const cc = grid.cellCenter(c);
-    const lit = world.data.lights.some((l) => l.cell.x === c.x && l.cell.z === c.z && l.role === 'lamp');
-    const g = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 0.6), cageMat);
-    base.position.y = -0.03;
-    g.add(base);
-    const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.42), lit ? bulbMat : deadBulbMat);
-    bulb.position.y = -0.1;
-    g.add(bulb);
-    for (let i = -2; i <= 2; i++) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.16, 0.5), cageMat);
-      bar.position.set(i * 0.11, -0.12, 0);
-      g.add(bar);
-      const bar2 = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.02), cageMat);
-      bar2.position.set(0, -0.12, i * 0.11);
-      g.add(bar2);
-    }
-    g.position.set(cc.x, H, cc.z);
-    root.add(g);
-  }
+  const lighting = circuit(world, root);
 
   // ---------- аварийная дверь ----------
   const df = faceInfo(world.data.door.cell, world.data.door.face);
@@ -233,9 +209,16 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
   const doorGroup = new THREE.Group();
   doorGroup.position.set(df.x, 0, df.z);
   doorGroup.rotation.y = doorYaw;
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.5, 0.1), darkMetal);
-  frame.position.set(0, 1.25, 0.04);
-  doorGroup.add(frame);
+  for (const side of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(.36, H, .20), darkMetal);
+    post.position.set(side * .82, H / 2, -.046);
+    doorGroup.add(post);
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.32, .8, .2), darkMetal);
+  lintel.position.set(0, H - .4, -.046);
+  doorGroup.add(lintel);
+  const opening = stairwell(floorTex.map, pipeMat);
+  doorGroup.add(opening);
   const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.25, 0.08), doorMat);
   doorLeaf.position.set(0, 1.125, 0.1);
   doorGroup.add(doorLeaf);
@@ -245,11 +228,30 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
   const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.01), hazardMat);
   stripe.position.set(0, -1.0, 0.045);
   doorLeaf.add(stripe);
+  for (const side of [-1, 1]) {
+    const track = new THREE.Mesh(new THREE.BoxGeometry(.108, 2.38, .13), pipeMat);
+    track.position.set(.71 * side, 1.19, .132);
+    doorGroup.add(track);
+    for (const h of [-.68, .14, .89]) {
+      const bolt = new THREE.Mesh(new THREE.BoxGeometry(.19, .091, .052), darkMetal);
+      bolt.position.set(side * .535, h, .066);
+      doorLeaf.add(bolt);
+    }
+  }
+  for (let i = -3; i <= 3; i++) {
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(.57, .021, .03), pipeMat);
+    slot.position.set(0, .45 + i * .052, .05);
+    doorLeaf.add(slot);
+  }
+  const signBox = new THREE.Mesh(new THREE.BoxGeometry(.78, .29, .14), darkMetal);
+  signBox.position.set(0, 2.65, .15);
+  doorGroup.add(signBox);
+  const signTexture = exitSignTexture();
   const exitSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.7, 0.25, 0.08),
-    new THREE.MeshStandardMaterial({ map: exitSignTexture(), emissive: 0xffffff, emissiveMap: exitSignTexture(), emissiveIntensity: 0.35 }),
+    new THREE.PlaneGeometry(.74, .26),
+    new THREE.MeshStandardMaterial({ map: signTexture, emissive: 0xffffff, emissiveMap: signTexture, emissiveIntensity: 1.1 }),
   );
-  exitSign.position.set(0, 2.65, 0.08);
+  exitSign.position.set(0, 2.65, .222);
   doorGroup.add(exitSign);
   const doorLamp = new THREE.Mesh(
     new THREE.SphereGeometry(0.05, 10, 8),
@@ -286,6 +288,9 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
   const housing = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.95, 0.22), lockerMat);
   housing.position.set(0, 1.47, 0.11);
   panelGroup.add(housing);
+  const band = new THREE.Mesh(new THREE.BoxGeometry(.7, .066, .014), hazardMat);
+  band.position.set(0, 1.88, .229);
+  panelGroup.add(band);
   const panelLever = new THREE.Group();
   const leverArm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.32, 0.05), pipeMat);
   leverArm.position.y = 0.16;
@@ -294,7 +299,7 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
   leverKnob.position.y = 0.33;
   panelLever.add(leverKnob);
   panelLever.position.set(0.15, 1.35, 0.25);
-  panelLever.rotation.x = 0.9; // опущен — выключено
+  panelLever.rotation.x = 2.3; // опущен — выключено
   panelGroup.add(panelLever);
   const panelLamp = new THREE.Mesh(
     new THREE.SphereGeometry(0.035, 8, 6),
@@ -302,9 +307,6 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
   );
   panelLamp.position.set(-0.18, 1.75, 0.23);
   panelGroup.add(panelLamp);
-  const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.0, 8), pipeMat);
-  cable.position.set(-0.2, 2.45, 0.08);
-  panelGroup.add(cable);
   root.add(panelGroup);
 
   // ---------- пропы ----------
@@ -347,6 +349,9 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
     const { tex, aspect } = decalTexture(d.text, d.color, d.style, 300 + i);
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
+      emissiveMap: tex,
+      emissive: 0xffffff,
+      emissiveIntensity: d.style === 'scratch' ? .017 : .076,
       transparent: true,
       roughness: 1,
       depthWrite: false,
@@ -359,54 +364,35 @@ export function buildLevel(world: LevelWorld): LevelVisuals {
     root.add(plane);
   });
 
-  // ---------- свет ----------
-  const lights: FlickerLight[] = [];
-  world.data.lights.forEach((l, i) => {
-    const cc = grid.cellCenter(l.cell);
-    const light = new THREE.PointLight(l.color, l.intensity, l.distance, 1.6);
-    light.position.set(cc.x + l.dx, l.y, cc.z + l.dz);
-    root.add(light);
-    lights.push({ light, base: l.intensity, flicker: !!l.flicker, seed: i * 13.7, role: l.role });
-  });
-
-  const exitLight = lights.find((l) => l.role === 'exitSign');
-  const panelLight = lights.find((l) => l.role === 'panel');
   const doorLampMat = doorLamp.material as THREE.MeshStandardMaterial;
   const panelLampMat = panelLamp.material as THREE.MeshStandardMaterial;
   const exitSignMat = exitSign.material as THREE.MeshStandardMaterial;
-  let powered = false;
-
+  root.traverse(node => {
+    if (!(node instanceof THREE.Mesh) || node.material.transparent) return;
+    node.receiveShadow = true;
+    // Пол и стены закрыты со стороны источника. Тени дают только детали и пропы.
+    node.castShadow = ![wallMat, floorMat, ceilMat].includes(node.material);
+  });
+  let poweredAt = Infinity;
   return {
-    root,
-    lights,
-    doorLeaf,
-    doorLamp,
-    exitSign,
-    panelLamp,
-    panelLever,
-    setPowered(on: boolean) {
-      powered = on;
-      doorLampMat.emissive.setHex(on ? 0x3dff7a : 0xff2a1a);
+    root, doorLeaf, doorLamp, exitSign, panelLamp, panelLever, wake: lighting.wake,
+    setPowered(on, time = 0) {
+      poweredAt = on ? time : Infinity;
+      lighting.setPowered(poweredAt);
       panelLampMat.emissive.setHex(on ? 0x3dff7a : 0xff3a1a);
-      panelLever.rotation.x = on ? -0.9 : 0.9;
-      exitSignMat.emissiveIntensity = on ? 1.1 : 0.35;
-      if (exitLight) exitLight.base = on ? 3.4 : 1.6;
-      if (panelLight) panelLight.light.color.setHex(on ? 0x3dd67a : 0xd2452c);
       doorLeaf.position.y = 1.125;
     },
-    update(time: number, reduced: boolean) {
-      for (const l of lights) {
-        let k = 1;
-        if (l.flicker) {
-          // мягкое «гудение» лампы: медленные провалы, без стробоскопа
-          const n = Math.sin(time * 1.7 + l.seed) * 0.5 + Math.sin(time * 4.3 + l.seed * 2) * 0.3 + Math.sin(time * 0.37 + l.seed) * 0.6;
-          const dip = n > 0.95 ? (n - 0.95) * 1.3 : 0;
-          k = 0.85 + Math.sin(time * 2.1 + l.seed) * 0.05 - (reduced ? dip * 0.3 : dip);
-        }
-        if (l.role === 'exitSign' && powered) k *= 0.85 + 0.15 * Math.sin(time * 2.0);
-        l.light.intensity = Math.max(0, l.base * k);
-      }
-      if (powered) doorLampMat.emissiveIntensity = 1.0 + 0.6 * (0.5 + 0.5 * Math.sin(time * 3.0));
+    update(time, reduced, threat = 0, title = false) {
+      opening.visible = doorLeaf.position.y > 1.125;
+      const age = time - poweredAt;
+      const on = age >= 0;
+      const ready = age >= 2.9 || (reduced && on);
+      doorLampMat.emissive.setHex(ready ? 0x3dff7a : 0xff2a1a);
+      doorLampMat.emissiveIntensity = ready && !reduced ? 1.5 + .35 * Math.sin(time * 3) : 1.2;
+      exitSignMat.emissiveIntensity = ready ? 2.4 : 1.1;
+      panelLever.rotation.x = 2.3 - 1.8 * (reduced ? Number(on) : THREE.MathUtils.smoothstep(age, 0, .32));
+      water.visible = !reduced;
+      lighting.update(time, reduced, threat, title);
     },
   };
 }

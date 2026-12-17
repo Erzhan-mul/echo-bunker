@@ -10,7 +10,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => {
   return el as T;
 };
 
-export type Screen = 'menu' | 'pause' | 'settings' | 'end' | 'none';
+export type Screen = 'menu' | 'pause' | 'settings' | 'controls' | 'end' | 'none';
 
 export interface UiHandlers {
   play(): void;
@@ -37,6 +37,7 @@ export class UI {
     menu: $('menu'),
     pause: $('pause'),
     settings: $('settings'),
+    controls: $('controls'),
     end: $('end'),
   };
   private settingsReturn: Screen = 'menu';
@@ -58,26 +59,39 @@ export class UI {
     $('btn-again').addEventListener('click', () => h.restart());
     $('btn-end-menu').addEventListener('click', () => h.toMenu());
     $('btn-settings-back').addEventListener('click', () => this.show(this.settingsReturn));
+    $('btn-controls').addEventListener('click', () => this.show('controls'));
+    $('btn-pause-controls').addEventListener('click', () => {
+      this.settingsReturn = 'pause';
+      this.show('controls');
+    });
+    $('btn-controls-back').addEventListener('click', () => this.show(this.settingsReturn));
+    window.addEventListener('keydown', e => {
+      if (e.code === 'Escape' && (this.current === 'settings' || this.current === 'controls')) this.show(this.settingsReturn);
+    });
     this.notice.addEventListener('click', () => h.noticeClicked());
 
     const sens = $<HTMLInputElement>('set-sens');
     const vol = $<HTMLInputElement>('set-vol');
+    const exposure = $<HTMLInputElement>('set-exposure');
     const mute = $<HTMLInputElement>('set-mute');
     const reduced = $<HTMLInputElement>('set-reduced');
     const dbg = $<HTMLInputElement>('set-debug');
     const sync = () => {
       sens.value = String(this.settings.sensitivity);
       vol.value = String(this.settings.volume);
+      exposure.value = String(this.settings.exposure);
       mute.checked = this.settings.muted;
       reduced.checked = this.settings.reducedEffects;
       dbg.checked = this.settings.debug;
       $('sens-val').textContent = `×${this.settings.sensitivity.toFixed(2)}`;
       $('vol-val').textContent = `${Math.round(this.settings.volume * 100)}%`;
+      $('exposure-val').textContent = `${Math.round(this.settings.exposure * 100)}%`;
     };
     const changed = () => {
       this.settings = {
         sensitivity: parseFloat(sens.value),
         volume: parseFloat(vol.value),
+        exposure: parseFloat(exposure.value),
         muted: mute.checked,
         reducedEffects: reduced.checked,
         debug: dbg.checked,
@@ -85,7 +99,7 @@ export class UI {
       sync();
       h.settingsChanged(this.settings);
     };
-    for (const el of [sens, vol]) el.addEventListener('input', changed);
+    for (const el of [sens, vol, exposure]) el.addEventListener('input', changed);
     for (const el of [mute, reduced, dbg]) el.addEventListener('change', changed);
     this.syncSettings = (s: Settings) => {
       this.settings = s;
@@ -105,7 +119,11 @@ export class UI {
   show(screen: Screen): void {
     this.current = screen;
     for (const [k, el] of Object.entries(this.screens)) el.classList.toggle('hidden', k !== screen);
-    const focusId = screen === 'menu' ? 'btn-play' : screen === 'pause' ? 'btn-resume' : screen === 'end' ? 'btn-again' : screen === 'settings' ? 'btn-settings-back' : null;
+    if (screen === 'menu' || screen === 'pause') this.settingsReturn = screen;
+    const focusId = {
+      menu: 'btn-play', pause: 'btn-resume', end: 'btn-again', settings: 'btn-settings-back',
+      controls: 'btn-controls-back', none: null,
+    }[screen];
     if (focusId) requestAnimationFrame(() => $(focusId).focus({ preventScroll: true }));
   }
 
@@ -127,7 +145,7 @@ export class UI {
   }
 
   setPrompt(html: string | null): void {
-    if (html) this.prompt.innerHTML = html;
+    if (html && this.prompt.innerHTML !== html) this.prompt.innerHTML = html;
     this.prompt.classList.toggle('on', !!html);
   }
 
@@ -154,6 +172,10 @@ export class UI {
     this.pulseFill.style.width = `${Math.round(readiness * 100)}%`;
     this.pulse.classList.toggle('ready', readiness >= 1);
     this.pulse.classList.toggle('cooling', readiness < 1);
+  }
+
+  setDecoy(available: boolean): void {
+    $('decoy').classList.toggle('hidden', !available);
   }
 
   setNotice(html: string | null): void {

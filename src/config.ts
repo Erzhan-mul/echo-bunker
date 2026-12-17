@@ -48,6 +48,10 @@ export const CONFIG = {
     noiseRadius: 80, // щиток слышно на всём уровне
   },
 
+  decoy: {
+    noiseRadius: 22,
+  },
+
   creature: {
     patrolSpeed: 1.35,
     investigateSpeed: 2.15,
@@ -85,10 +89,10 @@ export const CONFIG = {
     maxPixelRatio: 1.5,
     maxPixelRatioReduced: 1.0,
     fov: 72,
-    fogDensity: 0.085,
-    ambient: 0.7, // базовая «угольная» подсветка, чтобы кадр не был чёрным
-    playerLight: 1.5, // едва заметная адаптация глаз рядом с игроком
-    playerLightDistance: 6.5,
+    fogDensity: 0.069,
+    ambient: 0.44,
+    playerLight: 0.82, // адаптация глаз в тёмных проходах
+    playerLightDistance: 4.2,
   },
 
   audio: {

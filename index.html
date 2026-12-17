@@ -51,31 +51,73 @@
         <div id="caption" aria-live="assertive"></div>
         <div id="hint"></div>
         <div id="pulse" aria-label="Готовность импульса">
-          <div id="pulse-ring"><div id="pulse-fill"></div></div>
-          <span id="pulse-label">Q · ИМПУЛЬС</span>
+          <kbd>Q</kbd>
+          <div>
+            <span id="pulse-label">Импульс</span>
+            <div id="pulse-ring"><div id="pulse-fill"></div></div>
+          </div>
         </div>
+        <div id="decoy" class="hidden"><kbd>R</kbd> Бросить гайку ×1</div>
         <div id="notice" class="hidden"></div>
         <pre id="debug" class="hidden"></pre>
       </div>
 
       <!-- Главное меню -->
       <section id="menu" class="screen">
-        <div class="panel menu-panel">
-          <h1 class="title">ЭХО <span>/ ECHO</span></h1>
-          <p class="lead">Нижний технический сектор. Свет почти пропал.<br />Импульс покажет стены. И тебя.</p>
+        <div class="menu-panel">
+          <p class="sector"><i></i> Нижний сектор &nbsp; / &nbsp; Н-2</p>
+          <h1 aria-label="Эхо">
+            <!-- Собственный трафарет заголовка с фактурой вытертой краски. -->
+            <svg viewBox="-3 -3 417 136" role="img" aria-label="ЭХО">
+              <defs>
+                <filter id="wear" x="-10%" y="-15%" width="120%" height="130%">
+                  <feTurbulence type="fractalNoise" baseFrequency=".42 .13" numOctaves="4" result="grain"/>
+                  <feColorMatrix in="grain" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  5 0 0 0 -1.03" result="rough"/>
+                  <feComposite in="SourceGraphic" in2="rough" operator="in"/>
+                </filter>
+                <g id="letters" stroke="currentColor" stroke-width="21" fill="none">
+                  <path d="M13 35C19 20 34 12 54 12C85 12 101 33 101 65S85 118 54 118C33 118 19 109 12 93M42 64H96"/>
+                  <path d="M155 7L249 123M249 7L155 123"/>
+                  <ellipse cx="350" cy="65" rx="48" ry="53"/>
+                </g>
+              </defs>
+              <g filter="url(#wear)"><use href="#letters"/></g>
+            </svg>
+          </h1>
+          <p class="lead">Импульс покажет путь. И выдаст тебя.</p>
           <div class="buttons">
-            <button id="btn-play" class="primary">Играть</button>
+            <button id="btn-play" class="primary" disabled>Играть</button>
             <button id="btn-settings">Настройки</button>
+            <button id="btn-controls">Управление</button>
           </div>
+          <p id="load-status" class="small" role="status">Загрузка…</p>
+        </div>
+        <div class="listening">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" width="19" height="19" aria-hidden="true">
+            <path d="M3 16v-4a9 9 0 1 1 18 0v4M3 14h4v7H5a2 2 0 0 1-2-2zM21 14h-4v7h2a2 2 0 0 0 2-2z"/>
+          </svg>
+          Лучше играть в наушниках
+        </div>
+        <div class="signal" aria-hidden="true">
+          <svg viewBox="0 0 161 32" fill="none" stroke="currentColor" stroke-width="1.2">
+            <path d="M0 16H23l3-2 3 5 3-7 3 7 3-3h10l3-4 3 7 3-12 3 18 3-12 3 3h7l3-5 3 13 3-24 3 32 3-27 3 19 3-11 3 3h8l3-3 3 8 3-10 3 7 3-2h14l2-2 3 4 2-2h20"/>
+          </svg>
+        </div>
+      </section>
+
+      <section id="controls" class="screen hidden">
+        <div class="panel">
+          <h2>Управление</h2>
           <dl class="controls">
-            <dt>WASD</dt><dd>идти</dd>
-            <dt>Мышь</dt><dd>смотреть (или стрелки)</dd>
-            <dt>Q</dt><dd>звуковой импульс</dd>
-            <dt>E</dt><dd>взаимодействие</dd>
-            <dt>Esc</dt><dd>пауза</dd>
+            <dt>W A S D</dt><dd>Движение</dd>
+            <dt>Мышь</dt><dd>Обзор или стрелки ← ↑ ↓ →</dd>
+            <dt>Q</dt><dd>Звуковой импульс</dd>
+            <dt>R</dt><dd>После первого отклика можно один раз отвлечь Слушателя звоном гайки.</dd>
+            <dt>E</dt><dd>Взаимодействие</dd>
+            <dt>Esc</dt><dd>Пауза</dd>
           </dl>
-          <p class="small">Лучше в наушниках. Игра займёт 3–6 минут.</p>
-          <p id="load-status" class="small dim">Загрузка…</p>
+          <p class="lead">Слушатель идёт на звук. После импульса смени позицию и спрячься за углом.</p>
+          <div class="buttons"><button id="btn-controls-back" class="primary">Назад</button></div>
         </div>
       </section>
 
@@ -86,6 +128,7 @@
           <div class="buttons">
             <button id="btn-resume" class="primary">Продолжить</button>
             <button id="btn-pause-settings">Настройки</button>
+            <button id="btn-pause-controls">Управление</button>
             <button id="btn-restart">Заново</button>
             <button id="btn-menu">В меню</button>
           </div>
@@ -101,12 +144,16 @@
             <input id="set-sens" type="range" min="0.2" max="3" step="0.05" />
           </label>
           <label class="row">
+            <span>Яркость <b id="exposure-val"></b></span>
+            <input id="set-exposure" type="range" min="0.6" max="1.8" step="0.05" />
+          </label>
+          <label class="row">
             <span>Громкость <b id="vol-val"></b></span>
             <input id="set-vol" type="range" min="0" max="1" step="0.05" />
           </label>
           <label class="row check"><input id="set-mute" type="checkbox" /> <span>Без звука</span></label>
-          <label class="row check"><input id="set-reduced" type="checkbox" /> <span>Уменьшенные эффекты <small>(без вспышек, зерна и покачивания камеры)</small></span></label>
-          <label class="row check"><input id="set-debug" type="checkbox" /> <span>Режим отладки <small>(состояние существа и точка шума; F3)</small></span></label>
+          <label class="row check"><input id="set-reduced" type="checkbox" /> <span>Уменьшенные эффекты <small>(без вспышек, отражений, зерна и покачивания камеры)</small></span></label>
+          <label class="row check"><input id="set-debug" type="checkbox" /> <span>Режим отладки <small>(состояние существа и точка шума, F3)</small></span></label>
           <div class="buttons">
             <button id="btn-settings-back" class="primary">Назад</button>
           </div>

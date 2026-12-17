@@ -99,16 +99,45 @@ function noiseField(o: NoiseFieldOpts): [HTMLCanvasElement, CanvasRenderingConte
 
 /** Текстура покрывает 3×3 м стены (v=0 — пол, v=1 — потолок). */
 export function concreteWall(): { map: THREE.Texture; bump: THREE.Texture } {
-  const S = 512;
-  const [c, ctx] = noiseField({ size: S, seed: 11, base: [104, 104, 98], contrast: 0.7, periods: [4, 8, 16, 32, 64] });
+  const S = 768;
+  const [c, ctx, relief] = noiseField({ size: S, seed: 11, base: [142, 141, 126], contrast: 1.05, periods: [4, 8, 16, 32, 64, 128] });
   const r = rng(99);
+  // Старая эмаль. Под ней проступает бетон, по краям сколов виден рыжий грунт.
+  const paint = ctx.getImageData(0, 0, S, S);
+  const chips = makeNoise(66, 122);
+  const runs = makeNoise(48, 402);
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S; x++) {
+      const i = y * S + x;
+      const u = x / S, v = y / S;
+      const grain = r() - 0.5;
+      const edge = v + grain * 0.002 + 0.005 * chips(u, 0);
+      const scratch = relief[i] * 0.6 + chips(u, v) * 0.4 + grain * 0.15;
+      const stripe = (edge > 0.53 && edge < 0.555) || (edge > 0.561 && edge < 0.567);
+      const enamel = edge > 0.576;
+      const burn = Math.max(0, runs(u, v * 0.09) - 0.49) * Math.max(0, 1 - v * 1.55);
+      const value = paint.data[i * 4] * (1 - burn) + grain * 39;
+      const bare = !(stripe || enamel) || scratch < 0.29;
+      const stain = !bare && scratch < 0.32;
+      paint.data[i * 4] = value * (bare ? 1 : stain ? 0.75 : stripe ? 1.34 : 0.36);
+      paint.data[i * 4 + 1] = value * (bare ? 0.99 : stain ? 0.4 : stripe ? 1.02 : 0.57);
+      paint.data[i * 4 + 2] = value * (bare ? 0.91 : stain ? 0.22 : stripe ? 0.49 : 0.55);
+    }
+  ctx.putImageData(paint, 0, 0);
+  for (let i = 0; i < 900; i++) {
+    const x = r() * S, y = r() * S, width = 0.6 + r() ** 5 * 4;
+    ctx.fillStyle = 'rgba(220,210,184,.24)';
+    ctx.fillRect(x, y + 1, width, width * 0.65);
+    ctx.fillStyle = 'rgba(22,20,14,.55)';
+    ctx.fillRect(x, y, width, width * 0.65);
+  }
   // подтёки сверху вниз
   for (let i = 0; i < 70; i++) {
     const x = r() * S;
-    const len = 40 + r() * 260;
+    const len = 40 + r() * 330;
     const w = 1 + r() * 5;
     const g = ctx.createLinearGradient(0, 0, 0, len);
-    g.addColorStop(0, `rgba(25,24,20,${0.18 + r() * 0.25})`);
+    g.addColorStop(0, `rgba(70,32,12,${0.24 + r() * 0.46})`);
     g.addColorStop(1, 'rgba(25,24,20,0)');
     ctx.fillStyle = g;
     ctx.fillRect(x, r() * 60, w, len);
@@ -152,15 +181,21 @@ export function concreteWall(): { map: THREE.Texture; bump: THREE.Texture } {
     ctx.fillStyle = g;
     ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
+  const shade = ctx.createLinearGradient(0, 0, 0, S * 0.27);
+  shade.addColorStop(0, 'rgba(8,9,8,.88)');
+  shade.addColorStop(0.49, 'rgba(8,9,8,.38)');
+  shade.addColorStop(1, 'rgba(8,9,8,0)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, S, S * 0.27);
   const map = toTexture(c);
   const bump = toTexture(c, false);
   return { map, bump };
 }
 
 /** Пол: 4×4 м, бетонные плиты 2×2 с трещинами. */
-export function concreteFloor(): { map: THREE.Texture; bump: THREE.Texture } {
+export function concreteFloor(): { map: THREE.Texture; bump: THREE.Texture; wet: THREE.Texture } {
   const S = 512;
-  const [c, ctx] = noiseField({ size: S, seed: 23, base: [78, 77, 72], contrast: 0.8, periods: [4, 8, 16, 32, 128] });
+  const [c, ctx, height] = noiseField({ size: S, seed: 23, base: [91, 92, 85], contrast: 1.45, periods: [4, 8, 16, 32, 128] });
   const r = rng(5);
   ctx.strokeStyle = 'rgba(12,12,10,0.7)';
   ctx.lineWidth = 2;
@@ -201,7 +236,26 @@ export function concreteFloor(): { map: THREE.Texture; bump: THREE.Texture } {
     ctx.fillStyle = g;
     ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
-  return { map: toTexture(c), bump: toTexture(c, false) };
+  // R/B — наклон поверхности воды, G — шероховатость. Один сэмпл для обоих материалов.
+  const [wet, wc] = canvas(S);
+  const data = wc.createImageData(S, S);
+  const rock = ctx.getImageData(0, 0, S, S);
+  const fine = makeNoise(100, 736);
+  for (let i = 0; i < height.length; i++) {
+    const k = i * 4;
+    const grit = (r() - 0.5) * 0.42;
+    const pits = fine((i % S) / S, Math.floor(i / S) / S) - 0.5;
+    const water = THREE.MathUtils.smoothstep(0.54 - height[i] - pits * 0.08 + grit * 0.09, 0, 0.14);
+    const diffuse = (1 - water * 0.45) * (1 + grit + pits * 0.3);
+    for (let j = k; j < k + 3; j++) rock.data[j] *= diffuse;
+    data.data[k] = 128 + (pits + grit) * 170;
+    data.data[k + 1] = 215 - 171 * water + grit * 90;
+    data.data[k + 2] = 128 + (r() - 0.5) * 138 + pits * 85;
+    data.data[k + 3] = 255;
+  }
+  wc.putImageData(data, 0, 0);
+  ctx.putImageData(rock, 0, 0);
+  return { map: toTexture(c), bump: toTexture(c, false), wet: toTexture(wet, false) };
 }
 
 export function concreteCeiling(): THREE.Texture {
@@ -270,7 +324,7 @@ export function hazardStripes(): THREE.Texture {
   const [c, ctx] = canvas(128);
   ctx.fillStyle = '#2b2a22';
   ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = '#6e5a22';
+  ctx.fillStyle = '#cda14e';
   for (let i = -128; i < 256; i += 32) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
@@ -286,9 +340,12 @@ export function hazardStripes(): THREE.Texture {
 export function exitSignTexture(): THREE.Texture {
   const [c, ctx] = canvas(256);
   c.height = 96;
-  ctx.fillStyle = '#0a1a10';
+  ctx.fillStyle = '#0b6134';
   ctx.fillRect(0, 0, 256, 96);
-  ctx.fillStyle = '#4dff8f';
+  ctx.fillStyle = '#ddffed';
+  ctx.strokeStyle = '#beffe0';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, 244, 84);
   ctx.font = 'bold 54px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

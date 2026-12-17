@@ -58,7 +58,8 @@ export interface LightDef {
   intensity: number;
   distance: number;
   flicker?: boolean;
-  role?: 'exitSign' | 'panel' | 'lamp';
+  castsShadow?: boolean;
+  role: 'exitSign' | 'panel' | 'lamp' | 'alarm';
 }
 
 export interface PropDef {
@@ -118,35 +119,42 @@ export const LEVEL: LevelData = {
   ],
   decals: [
     // стена напротив выхода из стартовой ниши — главный указатель развилки
-    { cell: { x: 7, z: 3 }, face: 'S', text: '◄ ВЫХОД', offset: -0.45, height: 2.1, size: 0.2, color: '#9fb59a', style: 'stencil' },
-    { cell: { x: 7, z: 3 }, face: 'S', text: 'ЩИТОВАЯ ►', offset: -0.1, height: 1.7, size: 0.2, color: '#b5a98a', style: 'stencil' },
-    { cell: { x: 7, z: 3 }, face: 'S', text: 'СЕКТОР Н-2', offset: -0.2, height: 2.42, size: 0.15, color: '#7d8079', style: 'stencil' },
+    { cell: { x: 7, z: 3 }, face: 'S', text: '◄ ВЫХОД', offset: -0.46, height: 2.02, size: 0.245, color: '#befcda', style: 'stencil' },
+    { cell: { x: 7, z: 3 }, face: 'S', text: 'ЩИТОВАЯ ►', offset: -0.25, height: 1.65, size: 0.228, color: '#ffe4b2', style: 'stencil' },
+    { cell: { x: 7, z: 3 }, face: 'S', text: 'Н-2', offset: -0.25, height: .84, size: .61, color: '#c9d7c5', style: 'stencil' },
+    { cell: { x: 8, z: 5 }, face: 'W', text: 'НЕ ДЫШИ', offset: 0, height: 1.62, size: .19, color: '#733628', style: 'scratch' },
+    { cell: { x: 9, z: 3 }, face: 'S', text: 'Н-2', offset: .03, height: .8, size: .58, color: '#c3d2c6', style: 'stencil' },
+    { cell: { x: 13, z: 0 }, face: 'S', text: 'ЩИТОВАЯ ►', offset: .25, height: 1.65, size: .22, color: '#ffe4b2', style: 'stencil' },
+    { cell: { x: 22, z: 0 }, face: 'S', text: '◄ ВЫХОД', offset: .02, height: 1.65, size: .22, color: '#b7ebba', style: 'stencil' },
     // стартовая ниша
     { cell: { x: 6, z: 7 }, face: 'N', text: 'НЕ ШУМИ', offset: 0.1, height: 1.3, size: 0.22, color: '#a38f80', style: 'scratch' },
     { cell: { x: 8, z: 7 }, face: 'N', text: 'ОНО СЛЫШИТ', offset: -0.1, height: 1.15, size: 0.16, color: '#9a8576', style: 'scratch' },
     { cell: { x: 9, z: 6 }, face: 'W', text: '|||| |||| ||', offset: 0, height: 1.4, size: 0.16, color: '#857a6d', style: 'scratch' },
     // развилка путей у технического коридора
-    { cell: { x: 12, z: 5 }, face: 'N', text: 'ЩИТОВАЯ ► 20 м', offset: 0, height: 1.8, size: 0.16, color: '#b5a98a', style: 'stencil' },
+    { cell: { x: 12, z: 5 }, face: 'N', text: '◄ ЩИТОВАЯ  23 м', offset: 0, height: 1.8, size: 0.16, color: '#dfcb98', style: 'stencil' },
     { cell: { x: 11, z: 3 }, face: 'S', text: 'ОБХОД ▲', offset: 0.45, height: 1.9, size: 0.16, color: '#8d9a86', style: 'stencil' },
     // короткий путь
     { cell: { x: 15, z: 5 }, face: 'N', text: 'ТИХО', offset: 0.2, height: 1.2, size: 0.2, color: '#9a8576', style: 'scratch' },
     // щитовая
-    { cell: { x: 24, z: 3 }, face: 'W', text: 'ПИТАНИЕ ВЫХОДА', offset: 0, height: 2.3, size: 0.14, color: '#b5a98a', style: 'stencil' },
+    { cell: { x: 24, z: 4 }, face: 'W', text: 'ПИТАНИЕ ВЫХОДА', offset: 0, height: 2.21, size: 0.17, color: '#f3deac', style: 'stencil' },
     // у двери
     { cell: { x: 2, z: 3 }, face: 'S', text: 'АВАРИЙНЫЙ ВЫХОД', offset: -0.2, height: 2.4, size: 0.13, color: '#9fb59a', style: 'stencil' },
-    { cell: { x: 2, z: 5 }, face: 'N', text: 'ПИТАНИЕ: ЩИТОВАЯ Н-2 ►', offset: 0.2, height: 1.55, size: 0.12, color: '#b5a98a', style: 'stencil' },
+    { cell: { x: 2, z: 5 }, face: 'N', text: '◄ ЩИТОВАЯ Н-2', offset: 0.2, height: 1.64, size: 0.15, color: '#decea6', style: 'stencil' },
   ],
   lights: [
     // тусклая лампа в стартовой нише — первый кадр читаем
-    { cell: { x: 7, z: 6 }, dx: 0, dz: 0.3, y: 2.8, color: 0xb9a98a, intensity: 2.2, distance: 6.5, flicker: true, role: 'lamp' },
+    { cell: { x: 7, z: 6 }, dx: 0, dz: 0, y: 2.62, color: 0xff713b, intensity: 4.2, distance: 5, flicker: true, role: 'lamp' },
     // клетчатая лампа на T-развилке
-    { cell: { x: 7, z: 4 }, dx: 0, dz: 0, y: 2.85, color: 0x9fb0a8, intensity: 3.2, distance: 8, flicker: true, role: 'lamp' },
+    { cell: { x: 7, z: 4 }, dx: 0, dz: 0, y: 2.65, color: 0xb0eeff, intensity: 7.8, distance: 6.7, flicker: true, castsShadow: true, role: 'lamp' },
     // зелёный индикатор аварийного выхода
-    { cell: { x: 2, z: 4 }, dx: -0.5, dz: 0, y: 2.55, color: 0x3fd67a, intensity: 1.6, distance: 6.5, role: 'exitSign' },
+    { cell: { x: 2, z: 4 }, dx: -0.34, dz: 0, y: 2.48, color: 0x63f0ad, intensity: 3.5, distance: 6.5, role: 'exitSign' },
     // тусклая янтарная лампа на обходе (там видно лучше, но путь длиннее)
-    { cell: { x: 17, z: 1 }, dx: 0, dz: 0, y: 2.8, color: 0xc9873a, intensity: 2.0, distance: 7, flicker: true, role: 'lamp' },
+    { cell: { x: 17, z: 1 }, dx: 0, dz: 0, y: 2.57, color: 0xffaa50, intensity: 7.2, distance: 7, flicker: true, role: 'lamp' },
+    { cell: { x: 11, z: 4 }, dx: 0, dz: 0, y: 2.63, color: 0xff3921, intensity: 7.7, distance: 5.9, castsShadow: true, role: 'alarm' },
+    { cell: { x: 16, z: 4 }, dx: 0, dz: 0, y: 2.61, color: 0x8badbb, intensity: 3.3, distance: 5.4, flicker: true, role: 'lamp' },
+    { cell: { x: 21, z: 4 }, dx: 0, dz: 0, y: 2.56, color: 0x75bcea, intensity: 5.4, distance: 6, flicker: true, role: 'lamp' },
     // индикатор щитка
-    { cell: { x: 23, z: 4 }, dx: 0.1, dz: 0, y: 1.9, color: 0xd2452c, intensity: 0.9, distance: 4, role: 'panel' },
+    { cell: { x: 23, z: 4 }, dx: 0.1, dz: -.22, y: 1.9, color: 0xff4926, intensity: 2.7, distance: 4, role: 'panel' },
   ],
   props: [
     // завал у заклинившего люка за спиной игрока
@@ -177,5 +185,7 @@ export const LEVEL: LevelData = {
     { x: 17, z: 1 },
     { x: 4, z: 4 },
     { x: 16, z: 4 },
+    { x: 11, z: 4 },
+    { x: 21, z: 4 },
   ],
 };
